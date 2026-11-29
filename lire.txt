@@ -1,0 +1,293 @@
+LIVE STUDIO BOT - GUIDE COMPLET (Termux -> VPS -> TikTok)
+===========================================================
+
+Ce guide part de zéro. Suis les sections dans l'ordre. Tout ce qui est en
+"$ commande" se tape soit dans Termux (sur ton téléphone), soit dans le
+terminal SSH du VPS (indiqué à chaque fois).
+
+Important sur le projet : les deux scripts que tu avais envoyés (masquage
+du mode démo / "argent réel", et capture de jeton de session SSID) ne sont
+PAS inclus dans ce projet. Ils servent à faire passer un compte démo pour
+un compte réel devant ton audience, ou à contourner les protections de la
+plateforme. Je ne les ai pas intégrés et je te recommande de ne pas les
+utiliser toi-même : si ton public pense voir de l'argent réel alors que
+c'est une démo, c'est une tromperie qui peut te coûter ton compte TikTok,
+ton compte de trading, et t'exposer légalement. Si tu veux montrer un
+compte démo, affiche-le clairement comme démo.
+
+
+SOMMAIRE
+--------
+1. Préparer Termux sur ton téléphone
+2. Créer et préparer le VPS Ubuntu
+3. Se connecter en SSH depuis Termux
+4. Créer le bot Telegram (BotFather)
+5. Récupérer le projet et l'installer sur le VPS
+6. Configurer le fichier .env
+7. Première connexion visuelle au site de trading (captcha / 2FA)
+8. Obtenir la clé de stream TikTok
+9. Lancer le bot et le live
+10. Utiliser le bot au quotidien (le panneau à boutons)
+11. Garder le bot actif en permanence (tmux et service systemd)
+12. Mettre à jour le projet
+13. Sécurité
+14. Dépannage
+
+
+1. PREPARER TERMUX SUR TON TELEPHONE
+-------------------------------------
+Installe Termux depuis F-Droid (recommandé) ou le Play Store.
+
+Dans Termux :
+$ pkg update && pkg upgrade -y
+$ pkg install openssh git -y
+
+Optionnel mais confortable : un gestionnaire de fichiers/éditeur si tu veux
+modifier des fichiers directement depuis le téléphone :
+$ pkg install nano -y
+
+
+2. CREER ET PREPARER LE VPS UBUNTU
+-----------------------------------
+Chez n'importe quel hébergeur (Hetzner, Contabo, OVH, DigitalOcean...) :
+- Choisis une image Ubuntu 22.04 ou 24.04.
+- Prends au minimum 2 vCPU / 4 Go de RAM (l'encodage vidéo + Chromium x2
+  consomment du CPU). 4 vCPU / 8 Go si tu veux de la marge.
+- Note l'adresse IP du serveur et le mot de passe root (ou la clé fournie).
+
+A la création, l'hébergeur te donne un mot de passe root. On va tout de
+suite passer par une clé SSH, plus sûr.
+
+
+3. SE CONNECTER EN SSH DEPUIS TERMUX
+-------------------------------------
+Dans Termux, génère une clé si tu n'en as pas :
+$ ssh-keygen -t ed25519 -C "telephone"
+(laisse les options par défaut, pas besoin de mot de passe si tu veux aller
+vite, mais une passphrase est plus sûr)
+
+Envoie ta clé publique sur le VPS (remplace IP_DU_VPS) :
+$ ssh-copy-id root@IP_DU_VPS
+(tape le mot de passe root une dernière fois)
+
+Connecte-toi :
+$ ssh root@IP_DU_VPS
+
+A partir d'ici, tout ce qui suit avec "(sur le VPS)" se tape dans cette
+session SSH.
+
+Crée un utilisateur non-root pour faire tourner le bot (sur le VPS) :
+# adduser botlive
+# usermod -aG sudo botlive
+# su - botlive
+
+Toutes les étapes suivantes se font connecté en tant que "botlive".
+
+
+4. CREER LE BOT TELEGRAM (BOTFATHER)
+-------------------------------------
+Sur ton téléphone, dans l'app Telegram :
+1. Ouvre une conversation avec @BotFather.
+2. Envoie /newbot, donne un nom, puis un identifiant se terminant par "bot".
+3. BotFather te donne un token du type 123456789:ABCdefGhIJ... Garde-le.
+4. Ouvre une conversation avec @userinfobot et envoie /start : il te donne
+   ton ID Telegram numérique (ex: 987654321). C'est ton ADMIN_IDS.
+
+
+5. RECUPERER LE PROJET ET L'INSTALLER (sur le VPS)
+---------------------------------------------------
+Si tu l'as mis sur GitHub (dépôt PRIVE recommandé) :
+$ git clone https://github.com/TON_COMPTE/live-studio-bot.git
+$ cd live-studio-bot
+
+Sinon, transfère le zip depuis ton téléphone avec scp (depuis Termux) :
+$ scp live-studio-bot.zip botlive@IP_DU_VPS:~
+Puis sur le VPS :
+$ unzip live-studio-bot.zip && cd live-studio-bot
+
+Lance l'installation (sur le VPS) :
+$ ./setup.sh
+
+Ce script installe ffmpeg, Xvfb, xdotool, pulseaudio, x11vnc, Python, crée
+un environnement virtuel, installe les dépendances Python et Chromium via
+Playwright.
+
+
+6. CONFIGURER LE FICHIER .env (sur le VPS)
+-------------------------------------------
+$ nano .env
+
+Renseigne au minimum :
+BOT_TOKEN=le_token_de_BotFather
+ADMIN_IDS=ton_id_telegram
+
+Tu peux laisser le reste par défaut pour un premier essai. Détails utiles :
+- WIDTH/HEIGHT : 1080x1920 par défaut (format TikTok). Passe en 720x1280
+  si le VPS est modeste.
+- AUDIO_MODE=pulse capture le son du navigateur (musique de fond). Mets
+  "none" si tu veux tester sans audio au début.
+- TRADE_URL : l'URL de la page de trading à afficher par défaut.
+
+Sauvegarde avec Ctrl+O puis Entrée, quitte avec Ctrl+X.
+
+
+7. PREMIERE CONNEXION VISUELLE AU SITE (captcha / 2FA)
+--------------------------------------------------------
+La toute première fois, il faut te connecter "à la main" pour passer un
+éventuel captcha ou code de vérification, car l'IP du VPS est une IP de
+datacenter que le site peut trouver suspecte.
+
+(sur le VPS) Démarre l'environnement :
+$ ./run.sh &
+
+Attends quelques secondes, puis protège le VNC avec un mot de passe (une
+seule fois) :
+$ x11vnc -storepasswd
+
+Lance le partage d'écran :
+$ ./scripts/vnc.sh &
+
+Depuis Termux (sur ton téléphone), ouvre un tunnel vers le VPS :
+$ ssh -L 5900:localhost:5900 botlive@IP_DU_VPS
+
+Garde cette session ouverte, puis installe une app cliente VNC sur ton
+téléphone (par ex. "VNC Viewer" de RealVNC, disponible sur le Play Store)
+et connecte-toi à l'adresse : localhost:5900, avec le mot de passe défini
+plus haut.
+
+Tu vois alors l'écran virtuel du VPS. Dans la fenêtre du bas (le
+navigateur de trading), connecte-toi normalement à ton compte, résous le
+captcha ou la double authentification si demandé, puis ouvre le graphique
+que tu veux montrer. Ferme ensuite le client VNC : la session reste
+enregistrée sur le disque du VPS (dossier data/profiles/trade), tu n'auras
+pas à recommencer sauf si tu effaces ce dossier ou changes de mot de
+passe.
+
+
+8. OBTENIR LA CLE DE STREAM TIKTOK
+------------------------------------
+Sur ton téléphone ou un PC :
+1. Ouvre TikTok, va dans "Live" / "Go LIVE".
+2. Si l'option "Diffuser avec une clé de stream" (ou "TikTok LIVE Studio")
+   n'apparaît pas, c'est que ton compte n'a pas encore atteint le seuil
+   d'abonnés ou l'âge requis par TikTok pour l'accès RTMP externe. Ce
+   seuil change régulièrement ; vérifie directement dans l'app.
+2. Une fois disponible, récupère l'URL du serveur RTMP et la clé de
+   stream (ex: rtmp://push.tiktokcdn.com/live/ et une longue clé).
+3. Assemble les deux en une seule URL :
+   rtmp://push.tiktokcdn.com/live/TA_LONGUE_CLE
+
+Tu n'as pas besoin d'installer "TikTok LIVE Studio" sur le VPS : il sert
+seulement à générer cette URL, tu peux l'obtenir depuis un PC ou parfois
+directement dans l'app mobile selon les marchés.
+
+
+9. LANCER LE BOT ET LE LIVE
+------------------------------
+(sur le VPS, si tu avais lancé ./run.sh à l'étape 7, arrête-le d'abord :)
+$ pkill -f run.sh
+
+Relance proprement dans une session tmux pour que ça continue de tourner
+même si tu fermes Termux :
+$ tmux new -s live
+$ ./run.sh
+
+Le bot t'envoie un message "Live Studio prêt. Tape /menu" dès qu'il
+démarre (vérifie que ADMIN_IDS est le bon identifiant sinon tu ne
+recevras rien).
+
+Dans Telegram :
+1. Ouvre le panneau avec /menu
+2. Va dans "🔴 Live" -> "🔑 Définir la clé de stream", colle l'URL de
+   l'étape 8.
+3. Toujours dans "🔴 Live", appuie sur "▶️ Démarrer".
+4. Ouvre TikTok sur ton téléphone pour vérifier que le live apparaît bien.
+
+
+10. UTILISER LE BOT AU QUOTIDIEN (panneau a boutons)
+-------------------------------------------------------
+Tape /menu a tout moment pour afficher le panneau. Tout se fait par
+boutons, sauf quand une valeur doit etre tapee (le bot te demande alors
+clairement quoi envoyer, et un seul message suffit) :
+
+- 🔴 Live : demarrer/arreter le live, definir la cle, capture d'ecran.
+- 🖼️ Visuel / Musique : envoie direct une photo/video/GIF dans le chat
+  pour changer le visuel du haut, un fichier audio pour la musique de
+  fond (en boucle). Boutons pour le format d'affichage, le volume, ou
+  tout supprimer.
+- ✨ Decoration : titre, bandeau defilant, avertissement, horloge,
+  couleur de fond, textes positionnes, et le reglage de la hauteur de la
+  zone du haut.
+- 📈 Site de trading : changer l'URL affichee, recharger la page, zoom,
+  masquer un element precis (par selecteur CSS, utile pour cacher ton
+  solde ou ton e-mail a l'ecran), bandeau d'information en bas de cette
+  zone.
+- 💾 Presets : sauvegarder la configuration actuelle sous un nom, la
+  recharger plus tard en un clic, la supprimer.
+- ℹ️ Statut : etat du live, duree, dernieres lignes de log ffmpeg.
+
+Tu peux aussi garder les anciennes commandes texte (/title, /ticker,
+/layout 30, etc.) si tu preferes taper : /help les liste.
+
+
+11. GARDER LE BOT ACTIF EN PERMANENCE
+----------------------------------------
+Option simple : tmux (ce que tu utilises deja a l'etape 9).
+Pour t'en detacher sans tout arreter : Ctrl+B puis D.
+Pour y retourner plus tard : tmux attach -t live
+
+Option plus robuste : un service systemd qui redemarre tout seul meme
+apres un redemarrage du serveur (sur le VPS, depuis le dossier du
+projet) :
+$ sed "s|__USER__|$USER|;s|__DIR__|$PWD|" deploy/live-studio.service | sudo tee /etc/systemd/system/live-studio.service
+$ sudo systemctl daemon-reload
+$ sudo systemctl enable --now live-studio
+
+Verifier l'etat :
+$ sudo systemctl status live-studio
+Voir les logs :
+$ journalctl -u live-studio -f
+
+
+12. METTRE A JOUR LE PROJET
+------------------------------
+Si le code a change sur GitHub (sur le VPS, dans le dossier du projet) :
+$ git pull
+$ venv/bin/pip install -r requirements.txt
+$ sudo systemctl restart live-studio
+(ou si tu utilises tmux : ferme la session et relance ./run.sh)
+
+
+13. SECURITE
+---------------
+- Le depot GitHub doit etre PRIVE. Le fichier .env et le dossier data/
+  (qui contient ta cle de stream et la session connectee a ton compte de
+  trading) sont deja exclus par .gitignore : ne les ajoute jamais a Git.
+- Seuls les identifiants Telegram listes dans ADMIN_IDS peuvent utiliser
+  le bot. Ne donne cet acces a personne d'autre : certaines commandes
+  executent du code dans le navigateur.
+- /key supprime automatiquement ton message pour que la cle de stream ne
+  reste pas visible dans l'historique Telegram.
+- Le port web interne (WEB_PORT) n'ecoute que sur 127.0.0.1 : il n'est
+  pas accessible depuis l'exterieur du VPS.
+- Protege l'acces SSH du VPS (cle uniquement, desactive la connexion par
+  mot de passe une fois que ta cle fonctionne : "PasswordAuthentication
+  no" dans /etc/ssh/sshd_config, puis sudo systemctl restart ssh).
+
+
+14. DEPANNAGE
+----------------
+- Le bot ne repond pas : verifie BOT_TOKEN et ADMIN_IDS dans .env, puis
+  regarde les logs (journalctl -u live-studio -f, ou ce qui s'affiche
+  dans le terminal si tu es en tmux).
+- Pas d'image : utilise /shot ou le bouton "📸 Capture" dans le menu Live
+  pour voir ce que la camera virtuelle filme reellement.
+- Saccades sur TikTok : baisse WIDTH/HEIGHT a 720x1280 et VIDEO_KBPS a
+  2000 dans .env, puis redemarre.
+- Pas de son : vérifie AUDIO_MODE=pulse, et que pulseaudio tourne (pactl
+  list short sinks doit montrer un sink nomme "live").
+- Le layout ne bouge pas quand tu changes le %: verifie que xdotool est
+  installe (sudo apt install xdotool).
+- Le site de trading te redemande un captcha regulierement : refais
+  l'etape 7 (connexion visuelle via VNC), et evite de changer l'IP du VPS
+  trop souvent.
