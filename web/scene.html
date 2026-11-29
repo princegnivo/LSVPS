@@ -1,0 +1,64 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SCENE</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;color:#fff}
+#bg{position:fixed;inset:0}
+#mediabox{position:fixed;inset:0}
+#title{position:fixed;top:2vh;left:0;right:0;text-align:center;font-size:7vh;font-weight:800;text-shadow:0 2px 8px #000}
+.txt{position:fixed;transform:translate(-50%,-50%);white-space:pre-wrap;text-align:center;padding:.15em .5em;border-radius:.3em;text-shadow:0 2px 6px #000;font-weight:700}
+#ticker{position:fixed;left:0;right:0;bottom:0;background:#000b;overflow:hidden;white-space:nowrap;height:9vh;line-height:9vh;font-size:5.5vh}
+#ticker span{display:inline-block;padding-left:100%;animation:scroll 20s linear infinite}
+@keyframes scroll{to{transform:translateX(-100%)}}
+#clock{position:fixed;top:2vh;right:3vw;font-size:5vh;font-weight:700;text-shadow:0 2px 6px #000}
+#disc{position:fixed;left:0;right:0;bottom:9vh;text-align:center;font-size:3.5vh;background:#0008;padding:.3vh 0}
+</style><style id="custom"></style></head>
+<body>
+<div id="bg"></div><div id="mediabox"></div>
+<div id="title"></div><div id="clock"></div><div id="texts"></div><div id="custom_html"></div>
+<div id="disc"></div><div id="ticker"><span id="tk"></span></div>
+<audio id="music"></audio>
+<script>
+const $=id=>document.getElementById(id);
+let rev=-1, sig={};
+function changed(k,v){const s=JSON.stringify(v); if(sig[k]===s) return false; sig[k]=s; return true;}
+function render(s){
+  $('bg').style.background=s.bg;
+  if(changed('media',s.media)){
+    const box=$('mediabox'); box.innerHTML=''; const m=s.media;
+    if(m){
+      const el=document.createElement(m.type==='video'?'video':'img');
+      el.src=m.url; el.style.cssText='width:100%;height:100%;object-fit:'+(m.fit||'cover');
+      if(m.type==='video'){el.autoplay=true;el.loop=true;el.muted=!m.sound;el.playsInline=true;}
+      box.appendChild(el);
+    }
+  }
+  if(changed('musicurl',s.music&&s.music.url)){
+    const a=$('music');
+    if(s.music){a.src=s.music.url;a.loop=true;a.play().catch(()=>{});} else {a.pause();a.removeAttribute('src');}
+  }
+  if(s.music) $('music').volume=Math.max(0,Math.min(1,s.music.volume));
+  $('title').textContent=s.title||'';
+  $('disc').style.display=s.disclaimer?'block':'none'; $('disc').textContent=s.disclaimer||'';
+  $('ticker').style.display=s.ticker?'block':'none';
+  if(changed('ticker',s.ticker)) $('tk').textContent=s.ticker||'';
+  if(changed('texts',s.texts)){
+    $('texts').innerHTML='';
+    for(const t of s.texts){
+      const d=document.createElement('div'); d.className='txt'; d.textContent=t.text;
+      d.style.left=t.x+'%'; d.style.top=t.y+'%'; d.style.fontSize=t.size+'vh'; d.style.color=t.color; d.style.background=t.bg;
+      $('texts').appendChild(d);
+    }
+  }
+  $('custom').textContent=s.css||'';
+  if(changed('html',s.html)) $('custom_html').innerHTML=s.html||'';
+  window.__clock=s.clock;
+}
+setInterval(()=>{$('clock').textContent=window.__clock?new Date().toLocaleTimeString('fr-FR'):'';},500);
+async function poll(){
+  try{
+    const s=await (await fetch('/state?_='+Date.now())).json();
+    if(s.rev!==rev){rev=s.rev;render(s);}
+  }catch(e){}
+}
+poll(); setInterval(poll,1000);
+</script></body></html>
